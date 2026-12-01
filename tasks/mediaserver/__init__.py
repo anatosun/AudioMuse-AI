@@ -45,7 +45,7 @@ _PUBLIC_SERVER_API = (
     'get_recent_albums', 'get_tracks_from_album', 'download_track', 'get_all_songs',
     'list_libraries', 'search_albums', 'test_connection', 'get_playlist_by_name',
     'get_all_playlists', 'get_playlist_track_ids', 'create_playlist', 'create_instant_playlist',
-    'create_or_replace_playlist', 'get_top_played_songs', 'get_last_played_time', 'get_lyrics',
+    'create_or_replace_playlist', 'set_playlist_image', 'get_top_played_songs', 'get_last_played_time', 'get_lyrics',
 )
 
 
@@ -368,6 +368,19 @@ def create_playlist(base_name, item_ids, description=None):
     if description:
         return provider.create_playlist(base_name, item_ids, description=description)
     return provider.create_playlist(base_name, item_ids)
+
+
+def set_playlist_image(playlist_id, image_bytes):
+    """Set the cover image of a playlist on the active server; ``image_bytes`` is a JPEG.
+
+    Returns True when the server stored the image. Lyrion has no API for it and returns False, as does any server that rejects the upload; the playlist then keeps its default artwork.
+    """
+    if not playlist_id or not image_bytes:
+        return False
+    provider = _provider()
+    if provider is None:
+        return False
+    return bool(provider.set_playlist_image(playlist_id, image_bytes))
 
 
 def create_instant_playlist(playlist_name, item_ids, user_creds=None):

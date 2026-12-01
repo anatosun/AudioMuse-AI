@@ -578,6 +578,24 @@ def _set_playlist_summary(playlist_id, summary, user_creds=None):
         return False
 
 
+def set_playlist_image(playlist_id, image_bytes, user_creds=None):
+    """Upload the JPEG ``image_bytes`` as the poster of the playlist. A playlist's ratingKey lives in the same metadata namespace as library items."""
+    user_creds = context.active_creds(user_creds)
+    headers = {**_headers(user_creds), 'Content-Type': 'image/jpeg'}
+    try:
+        r = requests.post(
+            f"{_base_url(user_creds)}/library/metadata/{playlist_id}/posters",
+            headers=headers,
+            data=image_bytes,
+            timeout=REQUESTS_TIMEOUT,
+        )
+        r.raise_for_status()
+        return True
+    except Exception:
+        logger.exception(f"Plex: could not set the poster of playlist {playlist_id}")
+        return False
+
+
 def create_playlist(base_name, item_ids, description=None):
     try:
         created = _create_playlist_batched(base_name, list(item_ids))

@@ -373,6 +373,11 @@ USE_GPU_CLUSTERING = os.environ.get("USE_GPU_CLUSTERING", "False").lower() == "t
 # Set to False to keep the playlists of earlier runs.
 CLUSTERING_CLEANING = os.environ.get("CLUSTERING_CLEANING", "True").lower() == "true"
 
+# When True (default), every playlist that clustering creates gets a generated cover image: the playlist name over a ring of bars drawn from the cluster's genre and mood scores. Jellyfin, Emby, Plex and Navidrome (0.65 or later, with a user and password rather than an API key) accept the image; Lyrion has no API for it and keeps its default artwork.
+CLUSTERING_PLAYLIST_COVERS = os.environ.get("CLUSTERING_PLAYLIST_COVERS", "True").lower() == "true"
+# Small label printed at the top of each cover.
+PLAYLIST_COVER_LABEL = os.environ.get("PLAYLIST_COVER_LABEL", "AudioMuse-AI")
+
 # When True, AI playlist naming also avoids names used in previous clustering runs
 # (playlist_name_history + existing playlists on the server).
 # Default False: only names created within the current run are avoided.
@@ -1203,6 +1208,9 @@ def _bundle_data_root():
         return getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.dirname(os.path.abspath(__file__))
 
+
+# Fonts of the clustering playlist covers (Inter, SIL Open Font License, see static/fonts/OFL.txt).
+PLAYLIST_COVER_FONT_DIR = os.path.join(_bundle_data_root(), 'static', 'fonts')
 
 # Sparse-autoencoder concept steering over the DCLAP space (arXiv:2608.08757).
 # Equations 6 and 7: the query embedding is encoded into sparse concept latents,

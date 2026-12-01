@@ -954,6 +954,12 @@ def create_playlist(base_name, item_ids, description=None):
     return _create_playlist_batched(base_name, item_ids)
 
 
+def set_playlist_image(playlist_id, image_bytes):
+    """Lyrion has no API to set the image of a playlist, so the playlist keeps its default artwork."""
+    logger.debug(f"Lyrion: playlist images are not supported; playlist {playlist_id} keeps its artwork")
+    return False
+
+
 def get_all_playlists():
     response = _jsonrpc_request("playlists", [0, 999999])
     if response and "playlists_loop" in response:

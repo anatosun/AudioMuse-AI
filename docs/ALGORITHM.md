@@ -1185,6 +1185,7 @@ audio or lyrics.
 - `MAX_SONGS_PER_ARTIST`: maximum songs from one artist in one playlist.
 - `CLUSTERING_FRESH_SONGS_ROUNDS`: a song that was in the playlists of one of the last N runs on the server goes behind every other song of its cluster, so the weekly playlists change from week to week; 0 turns it off.
 - `CLUSTERING_CLEANING`: delete the playlists of earlier runs before creating the new ones.
+- `CLUSTERING_PLAYLIST_COVERS`: give every new playlist a generated cover. The cover prints the playlist name over a ring of bars: each of the five strongest genre and mood labels of the cluster centroid gets an arc in its own colour, and the emotional features (aggressive, happy, relaxed, sad, party, danceable) choose the background colours. A chunk such as `Name (2)` is titled `Name` with the subtitle `Part 2`.
 - `USE_GPU_CLUSTERING`: use RAPIDS cuML models when available, see [GPU](GPU.md).
 
 **Automatic calibration**
