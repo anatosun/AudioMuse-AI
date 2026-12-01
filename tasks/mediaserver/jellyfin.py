@@ -18,6 +18,7 @@ Main Features:
 """
 
 from . import http as requests
+import base64
 import logging
 import os
 import config
@@ -502,6 +503,23 @@ def _set_playlist_overview(playlist_id, overview):
         return True
     except Exception:
         logger.exception(f"Jellyfin: could not set the overview of playlist {playlist_id}")
+        return False
+
+
+def set_playlist_image(playlist_id, image_bytes):
+    """Upload the JPEG ``image_bytes`` as the primary image of the playlist. Jellyfin reads the request body as base64."""
+    headers = {**_jellyfin_headers_from_creds(), "Content-Type": "image/jpeg"}
+    try:
+        r = requests.post(
+            f"{_jellyfin_base_url()}/Items/{playlist_id}/Images/Primary",
+            headers=headers,
+            data=base64.b64encode(image_bytes),
+            timeout=REQUESTS_TIMEOUT,
+        )
+        r.raise_for_status()
+        return True
+    except Exception:
+        logger.exception(f"Jellyfin: could not set the image of playlist {playlist_id}")
         return False
 
 

@@ -1329,6 +1329,69 @@ class TestSelectDiversePlaylists:
         assert result['Happy Pop'] == [('song-1', 'Song 1', 'Artist')]
         assert result['Happy Pop (2)'] == [('song-2', 'Song 2', 'Artist')]
 
+    def test_every_chunk_receives_the_centroid_scores_of_its_cluster(self, monkeypatch):
+        from tasks import clustering
+
+        monkeypatch.setattr(
+            clustering, '_try_ai_name_playlist', lambda *args, **kwargs: f'Mix {args[0]}'
+        )
+        cover_scores = {}
+        result = clustering._name_and_prepare_playlists(
+            {
+                'named_playlists': {
+                    'a': [(f'song-{i}', 'Song', 'Artist') for i in range(3)],
+                    'b': [('song-9', 'Song', 'Artist')],
+                },
+                'playlist_centroids': {'a': {'rock': 0.7}, 'b': {'jazz': 0.4}},
+                'playlist_primary_genres': {},
+                'parameters': {'max_songs_per_cluster': 2},
+            },
+            'OLLAMA', 'url', 'model', '', '', '', '', '', '', '',
+            cover_scores=cover_scores,
+        )
+
+        assert set(result) == {'Mix a (1)', 'Mix a (2)', 'Mix b'}
+        assert cover_scores == {
+            'Mix a (1)': {'rock': 0.7},
+            'Mix a (2)': {'rock': 0.7},
+            'Mix b': {'jazz': 0.4},
+        }
+
+    def test_cover_upload_renders_and_sends_the_image(self, monkeypatch):
+        from tasks import clustering
+
+        sent = []
+        monkeypatch.setattr(
+            clustering, 'set_playlist_image', lambda pid, image: sent.append((pid, image)) or True
+        )
+        monkeypatch.setattr(
+            'tasks.playlist_cover.render_playlist_cover', lambda name, scores: b'jpeg:' + name.encode()
+        )
+
+        clustering._upload_playlist_cover({'Id': 'p1'}, 'Mix', {'rock': 0.5})
+
+        assert sent == [('p1', b'jpeg:Mix')]
+
+    def test_cover_upload_skips_a_playlist_without_an_id(self, monkeypatch):
+        from tasks import clustering
+
+        monkeypatch.setattr(
+            clustering, 'set_playlist_image', Mock(side_effect=AssertionError('no upload'))
+        )
+
+        clustering._upload_playlist_cover(None, 'Mix', {})
+        clustering._upload_playlist_cover(MagicMock(), 'Mix', {})
+
+    def test_cover_failure_never_raises(self, monkeypatch):
+        from tasks import clustering
+
+        def broken(name, scores):
+            raise RuntimeError('render failed')
+
+        monkeypatch.setattr('tasks.playlist_cover.render_playlist_cover', broken)
+
+        clustering._upload_playlist_cover({'Id': 'p1'}, 'Mix', {})
+
     def test_limit_zero_returns_the_original_result(self):
         from tasks.clustering_postprocessing import select_diverse_playlists_with_genre_coverage
 

@@ -23,6 +23,7 @@ import logging
 import os
 import random
 import re
+import time
 import config
 from . import context
 
@@ -158,6 +159,13 @@ def _auth_kwargs_from_creds(user_creds):
     }
 
 
+def _navidrome_base_url(user_creds=None):
+    user_creds = context.active_creds(user_creds)
+    return (
+        user_creds.get('url') if user_creds and user_creds.get('url') else config.NAVIDROME_URL
+    ).rstrip('/')
+
+
 def _navidrome_request_ex(
     endpoint, params=None, method='get', stream=False, user_creds=None, timeout=None
 ):
@@ -169,10 +177,7 @@ def _navidrome_request_ex(
         logger.error(f"{msg} Cannot make API call.")
         return None, {'kind': 'config', 'message': msg}
 
-    base_url = (
-        user_creds.get('url') if user_creds and user_creds.get('url') else config.NAVIDROME_URL
-    ).rstrip('/')
-    url = f"{base_url}/rest/{endpoint}.view"
+    url = f"{_navidrome_base_url(user_creds)}/rest/{endpoint}.view"
     all_params = {**auth_params, **params}
 
     try:
@@ -678,6 +683,73 @@ def _create_playlist_batched(playlist_name, item_ids, user_creds=None, descripti
     new_playlist['Name'] = new_playlist.get('name')
 
     return new_playlist
+
+
+NATIVE_TOKEN_TTL_SECONDS = 600
+_native_tokens = {}
+
+
+def _native_token(user_creds=None):
+    """Return a JWT for Navidrome's native API, or None when no user and password are configured.
+
+    The native API, unlike the Subsonic API, accepts no API key. Navidrome limits the login rate, so a token is reused for ``NATIVE_TOKEN_TTL_SECONDS``.
+    """
+    user_creds = context.active_creds(user_creds)
+    if user_creds:
+        username, password = user_creds.get('user') or '', user_creds.get('password') or ''
+    else:
+        username, password = config.NAVIDROME_USER or '', config.NAVIDROME_PASSWORD or ''
+    if not username or not password:
+        return None
+    base_url = _navidrome_base_url(user_creds)
+    key = (base_url, username, password)
+    cached = _native_tokens.get(key)
+    if cached and cached[1] > time.monotonic():
+        return cached[0]
+    r = requests.post(
+        f"{base_url}/auth/login",
+        json={"username": username, "password": password},
+        timeout=REQUESTS_TIMEOUT,
+    )
+    r.raise_for_status()
+    token = r.json().get("token")
+    if token:
+        _native_tokens[key] = (token, time.monotonic() + NATIVE_TOKEN_TTL_SECONDS)
+    return token
+
+
+def set_playlist_image(playlist_id, image_bytes, user_creds=None):
+    """Upload the JPEG ``image_bytes`` as the cover of the playlist through the native API (Navidrome 0.65 or later)."""
+    user_creds = context.active_creds(user_creds)
+    try:
+        token = _native_token(user_creds)
+        if not token:
+            logger.info(
+                "Navidrome: playlist images need a user and password (the native API takes no API key); "
+                f"playlist {playlist_id} keeps its artwork"
+            )
+            return False
+        url = f"{_navidrome_base_url(user_creds)}/api/playlist/{playlist_id}/image"
+
+        def upload(jwt):
+            return requests.post(
+                url,
+                headers={"X-ND-Authorization": f"Bearer {jwt}"},
+                files={"image": ("cover.jpg", image_bytes, "image/jpeg")},
+                timeout=REQUESTS_TIMEOUT,
+            )
+
+        r = upload(token)
+        if r.status_code == 401:
+            _native_tokens.clear()
+            token = _native_token(user_creds)
+            if token:
+                r = upload(token)
+        r.raise_for_status()
+        return True
+    except Exception as e:
+        logger.error(f"Navidrome: could not set the image of playlist {playlist_id}: {_redact_navidrome_secrets(e)}")  # noqa: TRY400
+        return False
 
 
 def create_playlist(base_name, item_ids, description=None):

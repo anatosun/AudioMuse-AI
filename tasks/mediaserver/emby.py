@@ -18,6 +18,7 @@ Main Features:
 """
 
 from . import http as requests
+import base64
 import logging
 import os
 import config
@@ -740,6 +741,23 @@ def _set_playlist_overview(playlist_id, overview, user_id, user_creds=None):
         return True
     except Exception:
         logger.exception(f"Emby: could not set the overview of playlist {playlist_id}")
+        return False
+
+
+def set_playlist_image(playlist_id, image_bytes, user_creds=None):
+    """Upload the JPEG ``image_bytes`` as the primary image of the playlist. Emby reads the request body as base64."""
+    headers = {**_emby_headers_from_creds(user_creds), "Content-Type": "image/jpeg"}
+    try:
+        r = requests.post(
+            f"{_emby_base_url(user_creds)}/emby/Items/{playlist_id}/Images/Primary",
+            headers=headers,
+            data=base64.b64encode(image_bytes),
+            timeout=REQUESTS_TIMEOUT,
+        )
+        r.raise_for_status()
+        return True
+    except Exception:
+        logger.exception(f"Emby: could not set the image of playlist {playlist_id}")
         return False
 
 

@@ -1959,6 +1959,145 @@ class TestPlaylistDescriptionWrites:
         assert update_call[0][0] == 'http://emby/emby/Items/new-emby'
         assert update_call[1]['json']['Overview'] == 'Weekly mix by AudioMuse-AI'
 
+
+class TestPlaylistImageUploads:
+    IMAGE = b'\xff\xd8jpeg'
+
+    @patch('tasks.mediaserver.jellyfin.requests')
+    @patch('tasks.mediaserver.jellyfin.config')
+    def test_jellyfin_posts_the_image_as_base64(self, mock_config, mock_requests):
+        import base64
+
+        from tasks.mediaserver import jellyfin
+
+        mock_config.JELLYFIN_URL = 'http://jf'
+        mock_config.JELLYFIN_TOKEN = 'tok'
+
+        assert jellyfin.set_playlist_image('pl1', self.IMAGE) is True
+
+        call = mock_requests.post.call_args
+        assert call[0][0] == 'http://jf/Items/pl1/Images/Primary'
+        assert call[1]['data'] == base64.b64encode(self.IMAGE)
+        assert call[1]['headers']['Content-Type'] == 'image/jpeg'
+
+    @patch('tasks.mediaserver.jellyfin.requests')
+    @patch('tasks.mediaserver.jellyfin.config')
+    def test_jellyfin_reports_a_rejected_upload(self, mock_config, mock_requests):
+        from tasks.mediaserver import jellyfin
+
+        mock_config.JELLYFIN_URL = 'http://jf'
+        mock_requests.post.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError('403')
+
+        assert jellyfin.set_playlist_image('pl1', self.IMAGE) is False
+
+    @patch('tasks.mediaserver.emby.requests')
+    @patch('tasks.mediaserver.emby.config')
+    def test_emby_posts_the_image_as_base64(self, mock_config, mock_requests):
+        import base64
+
+        from tasks.mediaserver import emby
+
+        mock_config.EMBY_URL = 'http://emby'
+        mock_config.EMBY_TOKEN = 'tok'
+
+        assert emby.set_playlist_image('pl1', self.IMAGE) is True
+
+        call = mock_requests.post.call_args
+        assert call[0][0] == 'http://emby/emby/Items/pl1/Images/Primary'
+        assert call[1]['data'] == base64.b64encode(self.IMAGE)
+        assert call[1]['headers']['X-Emby-Token'] == 'tok'
+
+    @patch('tasks.mediaserver.plex.requests')
+    @patch('tasks.mediaserver.plex.config')
+    def test_plex_posts_the_raw_image_as_poster(self, mock_config, mock_requests):
+        from tasks.mediaserver import plex
+
+        mock_config.PLEX_URL = 'http://plex'
+        mock_config.PLEX_TOKEN = 'tok'
+
+        assert plex.set_playlist_image('42', self.IMAGE) is True
+
+        call = mock_requests.post.call_args
+        assert call[0][0] == 'http://plex/library/metadata/42/posters'
+        assert call[1]['data'] == self.IMAGE
+        assert call[1]['headers']['X-Plex-Token'] == 'tok'
+
+    def test_lyrion_keeps_its_artwork(self):
+        from tasks.mediaserver import lyrion
+
+        assert lyrion.set_playlist_image('pl1', self.IMAGE) is False
+
+    @patch('tasks.mediaserver.navidrome.requests')
+    @patch('tasks.mediaserver.navidrome.config')
+    def test_navidrome_logs_in_once_and_uploads_through_the_native_api(self, mock_config, mock_requests):
+        from tasks.mediaserver import navidrome
+
+        navidrome._native_tokens.clear()
+        mock_config.NAVIDROME_URL = 'http://nd/'
+        mock_config.NAVIDROME_USER = 'admin'
+        mock_config.NAVIDROME_PASSWORD = 'secret'
+        login = MagicMock()
+        login.json.return_value = {'token': 'jwt'}
+        uploaded = MagicMock(status_code=200)
+        mock_requests.post.side_effect = [login, uploaded, uploaded]
+
+        assert navidrome.set_playlist_image('pl1', self.IMAGE) is True
+        assert navidrome.set_playlist_image('pl2', self.IMAGE) is True
+
+        calls = mock_requests.post.call_args_list
+        assert calls[0][0][0] == 'http://nd/auth/login'
+        assert calls[0][1]['json'] == {'username': 'admin', 'password': 'secret'}
+        assert calls[1][0][0] == 'http://nd/api/playlist/pl1/image'
+        assert calls[1][1]['headers'] == {'X-ND-Authorization': 'Bearer jwt'}
+        assert calls[1][1]['files']['image'] == ('cover.jpg', self.IMAGE, 'image/jpeg')
+        assert calls[2][0][0] == 'http://nd/api/playlist/pl2/image'
+
+    @patch('tasks.mediaserver.navidrome.requests')
+    @patch('tasks.mediaserver.navidrome.config')
+    def test_navidrome_logs_in_again_when_the_token_is_rejected(self, mock_config, mock_requests):
+        from tasks.mediaserver import navidrome
+
+        navidrome._native_tokens.clear()
+        mock_config.NAVIDROME_URL = 'http://nd'
+        mock_config.NAVIDROME_USER = 'admin'
+        mock_config.NAVIDROME_PASSWORD = 'secret'
+        old_login, new_login = MagicMock(), MagicMock()
+        old_login.json.return_value = {'token': 'old'}
+        new_login.json.return_value = {'token': 'new'}
+        mock_requests.post.side_effect = [old_login, MagicMock(status_code=401), new_login, MagicMock(status_code=200)]
+
+        assert navidrome.set_playlist_image('pl1', self.IMAGE) is True
+
+        assert mock_requests.post.call_args_list[3][1]['headers'] == {'X-ND-Authorization': 'Bearer new'}
+
+    @patch('tasks.mediaserver.navidrome.requests')
+    @patch('tasks.mediaserver.navidrome.config')
+    def test_navidrome_with_only_an_api_key_skips_the_upload(self, mock_config, mock_requests):
+        from tasks.mediaserver import navidrome
+
+        mock_config.NAVIDROME_URL = 'http://nd'
+        mock_config.NAVIDROME_USER = ''
+        mock_config.NAVIDROME_PASSWORD = ''
+        mock_config.NAVIDROME_API_KEY = 'key'
+
+        assert navidrome.set_playlist_image('pl1', self.IMAGE) is False
+        mock_requests.post.assert_not_called()
+
+    def test_dispatcher_ignores_an_empty_request(self):
+        from tasks.mediaserver import set_playlist_image
+
+        assert set_playlist_image('', b'x') is False
+        assert set_playlist_image('pl1', b'') is False
+
+    @patch('tasks.mediaserver._provider')
+    def test_dispatcher_delegates_to_the_active_provider(self, mock_provider):
+        from tasks.mediaserver import set_playlist_image
+
+        mock_provider.return_value.set_playlist_image.return_value = True
+
+        assert set_playlist_image('pl1', b'jpeg') is True
+        mock_provider.return_value.set_playlist_image.assert_called_once_with('pl1', b'jpeg')
+
 class TestLyrionJsonRpcRequest:
     @patch('tasks.mediaserver.lyrion.requests.Session')
     @patch('tasks.mediaserver.lyrion.config')

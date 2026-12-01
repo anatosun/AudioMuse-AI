@@ -76,6 +76,7 @@ from config import (
     MIN_PLAYLIST_SIZE_FOR_TOP_N,
     CLUSTERING_MAX_FAILED_BATCHES,
     CLUSTERING_CLEANING,
+    CLUSTERING_PLAYLIST_COVERS,
     CLUSTER_NAMING_AI_HISTORY,
     CLUSTERING_MAX_PLAYLIST_SONGS,
     CLUSTERING_CALIBRATION_MAX_TRIES,
@@ -115,6 +116,7 @@ from .mediaserver import (
     automatic_playlist_description,
     create_playlist,
     delete_automatic_playlists,
+    set_playlist_image,
 )
 from .mediaserver import registry
 from sklearn.neighbors import NearestNeighbors
@@ -1283,6 +1285,7 @@ def _cluster_one_server_impl(
         target_server['server_id'] if target_server else None
     )
     tail_step = [f"naming the playlists of {server_name}"]
+    cover_scores = {}
     with row_heartbeat(
         current_task_id, lambda: tail_step[0],
         stop_after_minutes=slow_step_budget_minutes(QUEUE_WEDGED_MAIN_TASK_MINUTES),
@@ -1300,6 +1303,7 @@ def _cluster_one_server_impl(
             mistral_api_key_param,
             mistral_model_name_param,
             previous_playlist_names=previous_playlist_names,
+            cover_scores=cover_scores,
         )
 
         cancel(force=True)
@@ -1317,7 +1321,9 @@ def _cluster_one_server_impl(
             for name, songs_with_details in final_playlists_with_details.items():
                 item_ids = [item_id for item_id, _, _ in songs_with_details]
                 try:
-                    create_playlist(name, item_ids, description=description)
+                    created = create_playlist(name, item_ids, description=description)
+                    if CLUSTERING_PLAYLIST_COVERS:
+                        _upload_playlist_cover(created, name, cover_scores.get(name))
                 except PlaylistIdTranslationError:
                     logger.exception(
                         "PLAYLIST CREATION ABORTED on server '%s': the id "
@@ -1675,6 +1681,20 @@ def _launch_batch_job(
     return True
 
 
+def _upload_playlist_cover(created, name, scores):
+    """Render the cover of the playlist ``name`` and upload it. A failure is logged and never stops the run: the playlist exists and only keeps its default artwork."""
+    playlist_id = created.get('Id') if isinstance(created, dict) else None
+    if not playlist_id:
+        return
+    try:
+        from .playlist_cover import render_playlist_cover
+
+        if not set_playlist_image(playlist_id, render_playlist_cover(name, scores)):
+            logger.info("Playlist '%s' keeps its default artwork: the server did not take the cover.", name)
+    except Exception:
+        logger.exception("Could not render or upload the cover of playlist '%s'", name)
+
+
 def _previous_names_for_naming(server_id):
     if not CLUSTER_NAMING_AI_HISTORY:
         return []
@@ -1694,7 +1714,12 @@ def _name_and_prepare_playlists(
     mistral_key,
     mistral_model,
     previous_playlist_names=None,
+    cover_scores=None,
 ):
+    """Name every playlist of ``best_result`` and split it into chunks of at most ``max_songs_per_cluster`` songs.
+
+    Returns the final name of each chunk mapped to its songs. When ``cover_scores`` is a dict, it also receives the final name of each chunk mapped to the centroid scores of its cluster, which the playlist cover draws.
+    """
     final_playlists = {}
     used_playlist_names = list(reversed(previous_playlist_names or []))
     assigned_names = set()
@@ -1741,6 +1766,11 @@ def _name_and_prepare_playlists(
         used_playlist_names.append(final_name)
 
         shuffled = _shuffle_playlist_songs(songs, final_name)
+        existing = set(final_playlists)
         _assign_playlist_chunks(shuffled, max_songs, final_name, final_playlists)
+        if cover_scores is not None:
+            scores = best_result.get("playlist_centroids", {}).get(original_name) or {}
+            for chunk_name in final_playlists.keys() - existing:
+                cover_scores[chunk_name] = scores
 
     return final_playlists
