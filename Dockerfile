@@ -392,12 +392,12 @@ RUN set -ux; \
         # Use noninteractive frontend to avoid tzdata prompts when installing tzdata
         if DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             python3 python3-pip \
-            libfftw3-double3=3.3.10-1ubuntu3 \
-            libyaml-0-2=0.2.5-1build1 \
-            libsamplerate0=0.2.2-4build1 \
-            libsndfile1=1.2.2-1ubuntu5.24.04.1 \
+            libfftw3-double3 \
+            libyaml-0-2 \
+            libsamplerate0 \
+            libsndfile1 \
             libopenblas0 \
-            liblapack3=3.12.0-3build1.1 \
+            liblapack3 \
             libgomp1 \
             libpq5 \
             ffmpeg libchromaprint-tools wget curl \
@@ -415,6 +415,7 @@ RUN set -ux; \
         echo "apt-get attempt $n failed - retrying in $((n*n))s"; \
         sleep $((n*n)); \
     done; \
+    if [ "$n" -ge 5 ]; then echo "apt-get failed after 5 attempts"; exit 1; fi; \
     rm -rf /var/lib/apt/lists/* && \
     apt-get remove -y python3-numpy || true && \
     apt-get autoremove -y || true && \
@@ -444,7 +445,7 @@ RUN set -ux; \
             libsamplerate0-dev \
             libsndfile1-dev \
             libopenblas-dev \
-            liblapack-dev=3.12.0-3build1.1 \
+            liblapack-dev \
             libpq-dev \
             gcc g++; then \
             break; \
@@ -453,6 +454,7 @@ RUN set -ux; \
         echo "apt-get attempt $n failed - retrying in $((n*n))s"; \
         sleep $((n*n)); \
     done; \
+    if [ "$n" -ge 5 ]; then echo "apt-get failed after 5 attempts"; exit 1; fi; \
     rm -rf /var/lib/apt/lists/*
 
 # ============================================================================
