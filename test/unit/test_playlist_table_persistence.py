@@ -23,6 +23,9 @@ Main Features:
   fails the playlist persist
 * A failed write rolls back and re-raises so callers never report success on
   unpersisted rows; a server deleted mid-run gets no ghost rows re-inserted
+* playlist_song_history holds the songs of the last CLUSTERING_FRESH_SONGS_ROUNDS
+  rounds per server, is skipped when the setting is 0, and a failed write keeps
+  the playlist rows; reading it returns the song set of the last rounds
 * Pruning removes rows for servers out of scope, keeping NULL rows only when
   a legacy None server is in scope; an empty scope deletes nothing
 """
@@ -62,7 +65,7 @@ class TestUpdatePlaylistTable:
         database.update_playlist_table(
             {'Rock': [('i1', 'T1', 'A1'), ('i2', 'T2', 'A2')]}, 's1'
         )
-        assert len(inserted) == 2
+        assert len(inserted) == 3
         sql, rows = inserted[0]
         assert 'ON CONFLICT (playlist_name, item_id, server_id) DO NOTHING' in sql
         assert rows == [('Rock', 'i1', 'T1', 'A1', 's1'), ('Rock', 'i2', 'T2', 'A2', 's1')]
@@ -205,3 +208,69 @@ class TestPrunePlaylistRows:
         database.prune_playlist_rows_for_missing_servers([])
         assert cur.execute.call_count == 0
         assert not conn.commit.called
+
+
+class TestPlaylistSongHistory:
+    def test_the_round_records_each_song_once(self, monkeypatch):
+        _conn, _cur, inserted = _capture(monkeypatch)
+        database.update_playlist_table(
+            {'Rock': [('i1', 'T1', 'A1'), ('i2', 'T2', 'A2')], 'Pop': [('i1', 'T1', 'A1')]}, 's1'
+        )
+        song_sql, song_rows = inserted[2]
+        assert 'INSERT INTO playlist_song_history' in song_sql
+        assert song_rows == [('s1', 'i1'), ('s1', 'i2')]
+
+    def test_song_history_prunes_to_the_configured_rounds(self, monkeypatch):
+        import config
+
+        _conn, cur, _inserted = _capture(monkeypatch)
+        monkeypatch.setattr(config, 'CLUSTERING_FRESH_SONGS_ROUNDS', 4)
+        database.update_playlist_table({'Rock': [('i1', 'T1', 'A1')]}, 's1')
+        prune_calls = [
+            call for call in cur.execute.call_args_list
+            if 'DELETE FROM playlist_song_history' in call.args[0]
+        ]
+        assert len(prune_calls) == 1
+        assert prune_calls[0].args[1] == ('s1', 's1', 4)
+
+    def test_zero_rounds_record_no_song_history(self, monkeypatch):
+        import config
+
+        _conn, cur, inserted = _capture(monkeypatch)
+        monkeypatch.setattr(config, 'CLUSTERING_FRESH_SONGS_ROUNDS', 0)
+        database.update_playlist_table({'Rock': [('i1', 'T1', 'A1')]}, 's1')
+        assert not any('playlist_song_history' in sql for sql, _rows in inserted)
+
+    def test_a_song_history_failure_keeps_the_playlist_rows(self, monkeypatch):
+        conn, cur, _inserted = _capture(monkeypatch)
+
+        def flaky(cursor, sql, rows, page_size=100):
+            if 'playlist_song_history' in sql:
+                raise RuntimeError('relation "playlist_song_history" does not exist')
+
+        monkeypatch.setattr(database, 'execute_values', flaky)
+        database.update_playlist_table({'Rock': [('i1', 'T1', 'A1')]}, 's1')
+        executed = [call.args[0] for call in cur.execute.call_args_list]
+        assert 'ROLLBACK TO SAVEPOINT history_songs_write' in executed
+        assert conn.commit.called
+        assert not conn.rollback.called
+
+    def test_recent_songs_are_read_from_the_last_rounds(self, monkeypatch):
+        _conn, cur, _inserted = _capture(monkeypatch)
+        cur.fetchall.return_value = [('i1',), ('i2',), (None,)]
+
+        assert database.get_recent_playlist_song_ids('s1', 2) == frozenset({'i1', 'i2'})
+        assert cur.execute.call_args.args[1] == ('s1', 's1', 2)
+
+    def test_zero_rounds_do_not_query(self, monkeypatch):
+        _conn, cur, _inserted = _capture(monkeypatch)
+
+        assert database.get_recent_playlist_song_ids('s1', 0) == frozenset()
+        cur.execute.assert_not_called()
+
+    def test_a_read_failure_means_no_preference(self, monkeypatch):
+        conn, cur, _inserted = _capture(monkeypatch)
+        cur.execute.side_effect = RuntimeError('relation does not exist')
+
+        assert database.get_recent_playlist_song_ids('s1', 2) == frozenset()
+        assert conn.rollback.called

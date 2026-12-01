@@ -1760,3 +1760,64 @@ def test_a_batch_returns_its_best_result_so_the_queue_row_carries_it(monkeypatch
         'on the terminal row with a retry on a fresh connection; a progress write '
         'whose return value nobody checks is not a carrier for the whole batch'
     )
+
+
+class TestFreshSongs:
+    @staticmethod
+    def _track(item_id, distance, author='A'):
+        return {'row': {'item_id': item_id, 'author': author}, 'distance': distance}
+
+    def test_fresh_songs_come_before_recent_ones_even_when_farther(self, monkeypatch):
+        from tasks import clustering_helper
+
+        monkeypatch.setattr(clustering_helper, 'MAX_SONGS_PER_ARTIST', 0)
+        tracks = [self._track('near', 0.1), self._track('mid', 0.3), self._track('far', 0.5)]
+
+        picked = clustering_helper._select_cluster_tracks(tracks, 2, frozenset({'near'}))
+
+        assert [t['row']['item_id'] for t in picked] == ['mid', 'far']
+
+    def test_recent_songs_fill_the_playlist_when_fresh_ones_run_out(self, monkeypatch):
+        from tasks import clustering_helper
+
+        monkeypatch.setattr(clustering_helper, 'MAX_SONGS_PER_ARTIST', 0)
+        tracks = [self._track('a', 0.1), self._track('b', 0.2), self._track('c', 0.3)]
+
+        picked = clustering_helper._select_cluster_tracks(tracks, 3, frozenset({'a', 'b'}))
+
+        assert [t['row']['item_id'] for t in picked] == ['c', 'a', 'b']
+
+    def test_without_history_the_closest_songs_win(self, monkeypatch):
+        from tasks import clustering_helper
+
+        monkeypatch.setattr(clustering_helper, 'MAX_SONGS_PER_ARTIST', 0)
+        tracks = [self._track('far', 0.5), self._track('near', 0.1)]
+
+        picked = clustering_helper._select_cluster_tracks(tracks, 1)
+
+        assert [t['row']['item_id'] for t in picked] == ['near']
+
+    def test_the_artist_cap_still_applies(self, monkeypatch):
+        from tasks import clustering_helper
+
+        monkeypatch.setattr(clustering_helper, 'MAX_SONGS_PER_ARTIST', 1)
+        tracks = [self._track('x1', 0.1, 'X'), self._track('x2', 0.2, 'X'), self._track('y1', 0.3, 'Y')]
+
+        picked = clustering_helper._select_cluster_tracks(tracks, 0, frozenset({'y1'}))
+
+        assert [t['row']['item_id'] for t in picked] == ['x1', 'y1']
+
+    def test_freshness_names_the_server_and_the_rounds(self, monkeypatch):
+        from tasks import clustering
+
+        monkeypatch.setattr(clustering, 'CLUSTERING_FRESH_SONGS_ROUNDS', 3)
+
+        assert clustering._freshness_for({'server_id': 's1'}) == {'server_id': 's1', 'rounds': 3}
+        assert clustering._freshness_for(None) == {'server_id': None, 'rounds': 3}
+
+    def test_zero_rounds_turn_freshness_off(self, monkeypatch):
+        from tasks import clustering
+
+        monkeypatch.setattr(clustering, 'CLUSTERING_FRESH_SONGS_ROUNDS', 0)
+
+        assert clustering._freshness_for({'server_id': 's1'}) is None

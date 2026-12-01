@@ -378,6 +378,9 @@ CLUSTERING_CLEANING = os.environ.get("CLUSTERING_CLEANING", "True").lower() == "
 # Default False: only names created within the current run are avoided.
 CLUSTER_NAMING_AI_HISTORY = os.environ.get("CLUSTER_NAMING_AI_HISTORY", "False").lower() == "true"
 
+# Fresh songs every week: a song that was in the playlists of one of the last CLUSTERING_FRESH_SONGS_ROUNDS clustering runs on a server goes to the back of its cluster, behind every song that was not. It comes back only when its cluster runs out of fresh songs, so playlists keep their size. 0 turns the preference off. With weekly runs, the default 2 keeps a song out for two weeks when the library has enough alternatives.
+CLUSTERING_FRESH_SONGS_ROUNDS = max(0, int(os.environ.get("CLUSTERING_FRESH_SONGS_ROUNDS", "2")))
+
 # --- DBSCAN Only Constants (Ranges for Evolutionary Approach) ---
 # Default ranges for DBSCAN parameters
 DBSCAN_EPS_MIN = float(os.getenv("DBSCAN_EPS_MIN", "0.1"))

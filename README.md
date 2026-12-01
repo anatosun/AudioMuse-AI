@@ -9,6 +9,7 @@
 ## Features of this fork
 
 - **Clean clustering playlist names.** Playlists created by clustering no longer carry the `_automatic` suffix: they keep the plain name, and the description `Weekly mix by AudioMuse-AI – refreshed <date>` marks them instead (description on Jellyfin, Emby and Plex, comment on Navidrome). The next run deletes them by that marker; on Lyrion, which stores no description, by the names the last run recorded. Playlists from before the change are still recognised by their `_automatic` suffix.
+- **Fresh songs every week.** Clustering remembers which songs it put into the playlists of the last runs on each server. A song from one of the last `CLUSTERING_FRESH_SONGS_ROUNDS` runs (default 2) goes behind every other song of its cluster, so it only comes back when the cluster runs out of fresh songs: the weekly mixes change from week to week while keeping their size. A small library, or a cluster with few songs, still repeats songs. Set `CLUSTERING_FRESH_SONGS_ROUNDS=0` to turn it off. It works the same on every media server, because it only changes which songs AudioMuse picks.
 - **`latest` image built from `main`.** Every push to `main` builds and publishes the multi-arch image (AMD64 and ARM64) `ghcr.io/anatosun/audiomuse-ai:latest`. Version tags publish only their version number, so `latest` always carries the features of this fork.
 
 Every feature is developed on its own `feat/<name>` branch, which is kept after the merge so the feature can later be proposed upstream as a self-contained change.

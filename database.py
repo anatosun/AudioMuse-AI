@@ -1855,6 +1855,18 @@ def init_db():
                 "CREATE INDEX IF NOT EXISTS idx_playlist_name_history_server_created "
                 "ON playlist_name_history (server_id, created_at DESC, id DESC)"
             )
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS playlist_song_history (
+                    id BIGSERIAL PRIMARY KEY,
+                    server_id TEXT,
+                    item_id TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_playlist_song_history_server_created "
+                "ON playlist_song_history (server_id, created_at DESC)"
+            )
             cur.execute(
                 "CREATE TABLE IF NOT EXISTS task_status (id SERIAL PRIMARY KEY, task_id TEXT UNIQUE NOT NULL, parent_task_id TEXT, task_type TEXT NOT NULL, sub_type_identifier TEXT, status TEXT, progress INTEGER DEFAULT 0, details TEXT, timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
             )
@@ -3328,6 +3340,61 @@ def get_recent_playlist_names(server_id, limit=60):
         cur.close()
 
 
+def _record_playlist_song_history(cur, server_id, item_ids):
+    """Record the songs of this clustering round and keep only the last ``CLUSTERING_FRESH_SONGS_ROUNDS`` rounds of ``server_id``.
+
+    A round is one transaction, so its rows share one ``created_at``. The write is best effort inside a savepoint: a failure loses only the freshness history, never the playlist rows.
+    """
+    cur.execute("SAVEPOINT history_songs_write")
+    try:
+        execute_values(
+            cur,
+            "INSERT INTO playlist_song_history (server_id, item_id) VALUES %s",
+            [(server_id, item_id) for item_id in item_ids],
+            page_size=5000,
+        )
+        cur.execute(
+            "DELETE FROM playlist_song_history WHERE "
+            "server_id IS NOT DISTINCT FROM %s AND created_at NOT IN ("
+            "SELECT DISTINCT created_at FROM playlist_song_history "
+            "WHERE server_id IS NOT DISTINCT FROM %s "
+            "ORDER BY created_at DESC LIMIT %s)",
+            (server_id, server_id, config.CLUSTERING_FRESH_SONGS_ROUNDS),
+        )
+        cur.execute("RELEASE SAVEPOINT history_songs_write")
+    except Exception:
+        cur.execute("ROLLBACK TO SAVEPOINT history_songs_write")
+        logger.exception("Could not record the playlist song history; keeping the playlist rows")
+
+
+def get_recent_playlist_song_ids(server_id, rounds, conn=None):
+    """Return the set of songs that the last ``rounds`` clustering rounds put into playlists on ``server_id``.
+
+    ``conn`` is a raw connection for callers without a Flask application context. Any failure returns an empty set, so clustering simply runs without the freshness preference.
+    """
+    rounds = max(0, int(rounds or 0))
+    if rounds == 0:
+        return frozenset()
+    conn = conn or get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT DISTINCT item_id FROM playlist_song_history "
+            "WHERE server_id IS NOT DISTINCT FROM %s AND created_at IN ("
+            "SELECT DISTINCT created_at FROM playlist_song_history "
+            "WHERE server_id IS NOT DISTINCT FROM %s "
+            "ORDER BY created_at DESC LIMIT %s)",
+            (server_id, server_id, rounds),
+        )
+        return frozenset(row[0] for row in cur.fetchall() if row[0])
+    except Exception:
+        conn.rollback()
+        logger.exception("Could not load the playlist song history; clustering runs without it")
+        return frozenset()
+    finally:
+        cur.close()
+
+
 def get_playlist_names(server_id):
     """Names of the playlists the last clustering run created on ``server_id``."""
     conn = get_db()
@@ -3400,6 +3467,9 @@ def update_playlist_table(playlists, server_id):
                 logger.exception(
                     "Could not record playlist-name history; keeping the playlist rows"
                 )
+        history_songs = list(dict.fromkeys(item_id for _name, item_id in rows))
+        if history_songs and config.CLUSTERING_FRESH_SONGS_ROUNDS > 0:
+            _record_playlist_song_history(cur, server_id, history_songs)
         conn.commit()
     except Exception:
         conn.rollback()

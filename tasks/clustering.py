@@ -77,6 +77,7 @@ from config import (
     CLUSTERING_MAX_FAILED_BATCHES,
     CLUSTERING_CLEANING,
     CLUSTER_NAMING_AI_HISTORY,
+    CLUSTERING_FRESH_SONGS_ROUNDS,
     CLUSTERING_MAX_PLAYLIST_SONGS,
     CLUSTERING_CALIBRATION_MAX_TRIES,
     CLUSTERING_EARLY_STOP_BATCHES,
@@ -104,6 +105,7 @@ from database import (
     prune_playlist_rows_for_missing_servers,
     get_child_tasks_from_db,
     get_recent_playlist_names,
+    get_recent_playlist_song_ids,
     get_playlist_names,
     main_task_start_lock,
 )
@@ -189,7 +191,12 @@ def run_clustering_batch_task(
     initial_subset_track_ids_json,
     enable_clustering_embeddings_param,
     top_n_playlists_param=None,
+    freshness=None,
 ):
+    """Run one batch of clustering iterations and report the best result to the parent task.
+
+    ``freshness`` is ``{'server_id': ..., 'rounds': n}`` when recently used songs should go to the back of their clusters, or None. The batch loads that song set once and hands it to every iteration.
+    """
     from flask_app import app
 
     claimed_task_id = taskqueue.current_task_id()
@@ -231,6 +238,11 @@ def run_clustering_batch_task(
                 best_rank_in_batch = (-1, -1.0)
                 iterations_completed = 0
                 tracks_cache = {}
+                recent_item_ids = (
+                    get_recent_playlist_song_ids(freshness['server_id'], freshness['rounds'])
+                    if freshness
+                    else frozenset()
+                )
 
                 for i in range(num_iterations_in_batch):
                     current_run_global_idx = start_run_idx + i
@@ -293,6 +305,7 @@ def run_clustering_batch_task(
                             score_weights=score_weights_dict,
                             enable_clustering_embeddings=enable_clustering_embeddings_param,
                             tracks_cache=tracks_cache,
+                            recent_item_ids=recent_item_ids,
                         )
                     iterations_completed += 1
 
@@ -950,6 +963,7 @@ def _cluster_one_server_impl(
     ]
 
     state["top_n_clustering_playlist"] = top_n_clustering_playlist_param
+    state["freshness"] = _freshness_for(target_server)
     calibrated_summary = None
     if not auto_calibration_param:
         report("Automatic parameter discovery disabled; using configured defaults.", 2)
@@ -1636,6 +1650,7 @@ def _launch_batch_job(
         "initial_subset_track_ids_json": json.dumps(state_dict["last_subset_ids"]),
         "enable_clustering_embeddings_param": enable_embeddings,
         "top_n_playlists_param": batch_top_n,
+        "freshness": state_dict.get("freshness"),
     }
 
     with main_task_start_lock():
@@ -1673,6 +1688,16 @@ def _launch_batch_job(
         f"Enqueued batch job {batch_job_id} for runs {start_run}-{start_run + num_iterations - 1}."
     )
     return True
+
+
+def _freshness_for(target_server):
+    """The ``freshness`` argument of the batches that cluster for ``target_server``, or None when ``CLUSTERING_FRESH_SONGS_ROUNDS`` is 0."""
+    if CLUSTERING_FRESH_SONGS_ROUNDS <= 0:
+        return None
+    return {
+        'server_id': target_server['server_id'] if target_server else None,
+        'rounds': CLUSTERING_FRESH_SONGS_ROUNDS,
+    }
 
 
 def _previous_names_for_naming(server_id):

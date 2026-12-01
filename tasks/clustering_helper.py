@@ -325,6 +325,7 @@ def _perform_single_clustering_iteration(
     score_weights,
     enable_clustering_embeddings,
     tracks_cache=None,
+    recent_item_ids=frozenset(),
 ):
     try:
         from flask_app import app
@@ -403,6 +404,7 @@ def _perform_single_clustering_iteration(
             enable_clustering_embeddings,
             score_weights,
             log_prefix,
+            recent_item_ids=recent_item_ids,
         )
 
     except Exception:
@@ -754,6 +756,28 @@ def _get_feature_centroid_for_embedding_cluster(label_id, labels, X_feat_orig):
     return feature_centroid
 
 
+def _select_cluster_tracks(cluster_tracks_info, max_songs_per_cluster, recent_item_ids=frozenset()):
+    """Pick the songs of one cluster: fresh songs before the ones in ``recent_item_ids``, each group closest to the centre first, at most ``MAX_SONGS_PER_ARTIST`` per artist and ``max_songs_per_cluster`` in total (0 for no limit)."""
+    ordered = sorted(
+        cluster_tracks_info,
+        key=lambda x: (x["row"]["item_id"] in recent_item_ids, x["distance"]),
+    )
+    count_per_artist = defaultdict(int)
+    selected = []
+    for t_item_info in ordered:
+        author_norm = (t_item_info["row"].get("author") or "").strip().lower()
+        if MAX_SONGS_PER_ARTIST is None or MAX_SONGS_PER_ARTIST <= 0:
+            allowed_by_artist = True
+        else:
+            allowed_by_artist = count_per_artist[author_norm] < MAX_SONGS_PER_ARTIST
+        if allowed_by_artist:
+            selected.append(t_item_info)
+            count_per_artist[author_norm] += 1
+        if max_songs_per_cluster > 0 and len(selected) >= max_songs_per_cluster:
+            break
+    return selected
+
+
 def _format_and_score_iteration_result(
     labels,
     valid_tracks,
@@ -768,7 +792,12 @@ def _format_and_score_iteration_result(
     use_embeddings,
     score_weights,
     log_prefix,
+    recent_item_ids=frozenset(),
 ):
+    """Turn one clustering model fit into named playlists and its fitness score.
+
+    Each cluster keeps its songs within ``MAX_DISTANCE`` of the centre, closest first, up to ``max_songs_per_cluster`` and ``MAX_SONGS_PER_ARTIST``. A song in ``recent_item_ids``, which the last clustering runs already put into playlists, goes behind every fresh song of its cluster, so it only fills a place that no fresh song can.
+    """
     if labels is None:
         return {"fitness_score": -1.0}
 
@@ -809,27 +838,9 @@ def _format_and_score_iteration_result(
         if not cluster_tracks_info:
             continue
 
-        cluster_tracks_info.sort(key=lambda x: x["distance"])
-        count_per_artist = defaultdict(int)
-        selected_tracks_for_playlist = []
-        for t_item_info in cluster_tracks_info:
-            author = t_item_info["row"].get("author")
-            author_norm = (author or "").strip().lower()
-
-            if MAX_SONGS_PER_ARTIST is None or MAX_SONGS_PER_ARTIST <= 0:
-                allowed_by_artist = True
-            else:
-                allowed_by_artist = count_per_artist[author_norm] < MAX_SONGS_PER_ARTIST
-
-            if allowed_by_artist:
-                selected_tracks_for_playlist.append(t_item_info)
-                count_per_artist[author_norm] += 1
-
-            if (
-                max_songs_per_cluster > 0
-                and len(selected_tracks_for_playlist) >= max_songs_per_cluster
-            ):
-                break
+        selected_tracks_for_playlist = _select_cluster_tracks(
+            cluster_tracks_info, max_songs_per_cluster, recent_item_ids
+        )
 
         for t_item_info_final in selected_tracks_for_playlist:
             item_id_val, title_val, author_val = (

@@ -1183,6 +1183,7 @@ audio or lyrics.
   cluster.
 - `MAX_SONGS_PER_CLUSTER`: maximum songs per playlist, 0 for unlimited.
 - `MAX_SONGS_PER_ARTIST`: maximum songs from one artist in one playlist.
+- `CLUSTERING_FRESH_SONGS_ROUNDS`: a song that was in the playlists of one of the last N runs on the server goes behind every other song of its cluster, so the weekly playlists change from week to week; 0 turns it off.
 - `CLUSTERING_CLEANING`: delete the playlists of earlier runs before creating the new ones.
 - `USE_GPU_CLUSTERING`: use RAPIDS cuML models when available, see [GPU](GPU.md).
 
